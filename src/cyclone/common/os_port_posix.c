@@ -47,10 +47,16 @@
 typedef void *(*PthreadTaskCode) (void *param);
 
 //Minimum thread stack size enforced by osCreateTask(). The requested stackSize
-//is used when larger. 256 KB comfortably covers stack-heavy tasks (ffmpeg_stream
-//+ libopus) that would otherwise overflow the small musl/Alpine default stack.
+//is used when larger. Several code paths put very large buffers on the stack,
+//most notably "char source[99][PATH_MAX]" (~396 KB) in ffmpeg_stream_task(),
+//tap_generate_task() and ffmpeg_convert(), plus ffmpeg_stream()'s 16 KB sample
+//buffer and libopus/TLS usage on top. On glibc the 8 MB default thread stack
+//absorbs this, but on musl/Alpine (e.g. Raspberry Pi) the small default stack
+//overflows and the process crashes (SIGSEGV) when serving live streams. 4 MB
+//leaves generous head room for the worst case while staying cheap (virtual
+//memory only, a handful of tasks).
 #ifndef OS_TASK_MIN_STACK_SIZE
-#define OS_TASK_MIN_STACK_SIZE (256 * 1024)
+#define OS_TASK_MIN_STACK_SIZE (4 * 1024 * 1024)
 #endif
 
 //Default task parameters
