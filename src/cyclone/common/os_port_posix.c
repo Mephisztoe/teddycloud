@@ -46,6 +46,13 @@
 //Pthread start routine
 typedef void *(*PthreadTaskCode) (void *param);
 
+//Minimum thread stack size enforced by osCreateTask(). The requested stackSize
+//is used when larger. 256 KB comfortably covers stack-heavy tasks (ffmpeg_stream
+//+ libopus) that would otherwise overflow the small musl/Alpine default stack.
+#ifndef OS_TASK_MIN_STACK_SIZE
+#define OS_TASK_MIN_STACK_SIZE (256 * 1024)
+#endif
+
 //Default task parameters
 const OsTaskParameters OS_TASK_DEFAULT_PARAMS =
 {
@@ -88,9 +95,27 @@ OsTaskId osCreateTask(const char_t *name, OsTaskCode taskCode, void *arg,
 {
    int_t ret;
    pthread_t thread;
+   pthread_attr_t attr;
+
+   //Honor the requested stack size. On glibc the default thread stack is 8 MB,
+   //but on musl (Alpine) it is only ~128 KB, which is not enough for stack-heavy
+   //tasks such as ffmpeg_stream()/libopus and leads to a stack overflow (SIGSEGV),
+   //e.g. when serving live radio streams on ARM/musl targets. Enforce a sane
+   //minimum so tasks that request an unrealistically small stack (or none) still
+   //get a usable stack.
+   size_t stackSize = (params != NULL) ? params->stackSize : 0;
+   if(stackSize < OS_TASK_MIN_STACK_SIZE)
+   {
+      stackSize = OS_TASK_MIN_STACK_SIZE;
+   }
+
+   pthread_attr_init(&attr);
+   pthread_attr_setstacksize(&attr, stackSize);
 
    //Create a new thread
-   ret = pthread_create(&thread, NULL, (PthreadTaskCode) taskCode, arg);
+   ret = pthread_create(&thread, &attr, (PthreadTaskCode) taskCode, arg);
+
+   pthread_attr_destroy(&attr);
 
    //Return a pointer to the newly created thread
    if(ret == 0)
